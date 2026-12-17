@@ -9,6 +9,8 @@ const CONFIG = {
   // REEMPLAZAR por la ruta de tu modelo, p. ej. 'assets/pieza.glb'. null = pieza procedural.
   CUSTOM_MODEL_URL: null,
   CONTACT_EMAIL: 'mome3219@gmail.com',
+  // WhatsApp de FM estudio en formato internacional, sin + ni espacios.
+  WHATSAPP: '5491138920124',
 };
 
 const doc = document.documentElement;
@@ -19,7 +21,9 @@ const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matc
 const mqMobile = window.matchMedia('(max-width: 767px)');
 let isMobile = mqMobile.matches;
 const hasGSAP = typeof window.gsap !== 'undefined' && typeof window.ScrollTrigger !== 'undefined';
-const motion = !reduceMotion && hasGSAP;
+// Con movimiento reducido la pieza sigue el scroll (lo maneja el usuario),
+// pero sin smooth scroll, sin giro automático y sin parallax del mouse.
+const motion = hasGSAP;
 doc.classList.add(motion ? 'js-motion' : 'static');
 
 /* ---------------------------------------------------------
@@ -461,7 +465,7 @@ function applyState(c, dt) {
   root3.position.set(c.x * halfW, c.y * halfH, 0);
   root3.scale.setScalar(scale);
 
-  spinAcc += dt * c.spin;
+  if (!reduceMotion) spinAcc += dt * c.spin;
   root3.rotation.set(c.tilt + mouse.y * 0.12, spinAcc + c.turn + mouse.x * 0.16, 0);
 
   rings.forEach((r, i) => {
@@ -616,15 +620,27 @@ function setupForm() {
     field.setAttribute('aria-invalid', msg ? 'true' : 'false');
     return !msg;
   };
-  const fields = $$('[required]', form);
-  fields.forEach((f) => f.addEventListener('blur', () => { if (f.getAttribute('aria-invalid') === 'true' || f.value) validate(f); }));
+  const emailField = $('#f-email-field');
+  const emailInput = $('#f-email');
+  const channel = () => ($('input[name="canal"]:checked', form)?.value || 'whatsapp');
+  const syncChannel = () => {
+    const byMail = channel() === 'email';
+    emailField.hidden = !byMail;
+    emailInput.required = byMail;
+    if (!byMail) { emailInput.setAttribute('aria-invalid', 'false'); $('#f-email-error').textContent = ''; }
+    btn.textContent = byMail ? 'Enviar por email' : 'Enviar por WhatsApp';
+  };
+  $$('input[name="canal"]', form).forEach((r) => r.addEventListener('change', syncChannel));
+  syncChannel();
+  const required = () => $$('[required]', form);
+  $$('#f-name, #f-email, #f-message', form).forEach((f) => f.addEventListener('blur', () => { if (f.getAttribute('aria-invalid') === 'true' || f.value) validate(f); }));
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     status.textContent = '';
     status.classList.remove('is-ok');
     let firstBad = null;
-    fields.forEach((f) => { if (!validate(f) && !firstBad) firstBad = f; });
+    required().forEach((f) => { if (!validate(f) && !firstBad) firstBad = f; });
     if (firstBad) { firstBad.focus(); return; }
 
     if (!CONFIG.FORM_ENDPOINT) {
@@ -632,13 +648,24 @@ function setupForm() {
       const v = (id) => ($(`#${id}`)?.value || '').trim();
       const budgetEl = $('#f-budget');
       const budget = budgetEl && budgetEl.value ? budgetEl.options[budgetEl.selectedIndex].text : '';
+      const byMail = channel() === 'email';
       const head = [
         `Nombre: ${v('f-name')}`,
-        `Email: ${v('f-email')}`,
+        byMail && `Email: ${v('f-email')}`,
         v('f-company') && `Empresa: ${v('f-company')}`,
         budget && `Proyecto: ${budget}`,
       ].filter(Boolean);
       const body = `${head.join('\n')}\n\n${v('f-message')}`;
+      if (!byMail) {
+        const waUrl = `https://wa.me/${CONFIG.WHATSAPP}?text=${encodeURIComponent(`Hola, FM estudio. Quiero pedir una propuesta.\n\n${body}`)}`;
+        // Sin 'noopener' en features: con él window.open siempre devuelve null.
+        const win = window.open(waUrl, '_blank');
+        if (win) win.opener = null;
+        else window.location.href = waUrl;
+        status.innerHTML = `Se abrió WhatsApp con el mensaje listo: solo falta tocar <b>Enviar</b>. Si no se abrió, <a class="link" href="${waUrl}" target="_blank" rel="noopener">tócalo aquí</a>.`;
+        status.classList.add('is-ok');
+        return;
+      }
       const subject = `Pedido de propuesta · ${v('f-company') || v('f-name')}`;
       window.location.href = `mailto:${CONFIG.CONTACT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
       status.innerHTML = `Se abrió tu correo con el mensaje listo: solo falta tocar <b>Enviar</b>. Si no se abrió, escríbenos a <a class="link" href="mailto:${CONFIG.CONTACT_EMAIL}">${CONFIG.CONTACT_EMAIL}</a>.`;
@@ -671,7 +698,7 @@ function setupMotion() {
   const { gsap, ScrollTrigger } = window;
   gsap.registerPlugin(ScrollTrigger);
 
-  if (typeof window.Lenis !== 'undefined') {
+  if (!reduceMotion && typeof window.Lenis !== 'undefined') {
     lenis = new window.Lenis({ lerp: 0.1, smoothWheel: true });
     lenis.on('scroll', ScrollTrigger.update);
     gsap.ticker.add((t) => lenis.raf(t * 1000));
@@ -700,7 +727,7 @@ function setupMotion() {
 
   ScrollTrigger.addEventListener('refresh', computeStops);
 
-  if (finePointer) {
+  if (finePointer && !reduceMotion) {
     window.addEventListener('pointermove', (e) => {
       mouse.tx = (e.clientX / window.innerWidth) * 2 - 1;
       mouse.ty = (e.clientY / window.innerHeight) * 2 - 1;
